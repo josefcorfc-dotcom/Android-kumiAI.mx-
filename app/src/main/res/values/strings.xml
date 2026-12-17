@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">Kumi AI.mx</string>
+    <string name="app_subtitle">Evidencia para presentación pública</string>
+    <string name="app_slogan">Seguridad · Diseño · Elegancia</string>
+    <string name="nav_evidence">Evidencia</string>
+    <string name="nav_multivector">Multi-Vector</string>
+    <string name="nav_phase">Fase</string>
+    <string name="nav_contract">Contrato TP</string>
+    <string name="nav_coherence">Aritmética</string>
+    <string name="nav_gemini">Gemini</string>
+    <string name="cd_open_gemini">Abrir consola Kumi Gemini</string>
+    <string name="cd_hero_banner">Visualización arquitectónica del fractal de Cantor en oro y trazas binarias en cian</string>
+    <string name="cd_toggle_theme">Cambiar entre tema oscuro y claro</string>
+    <string name="cd_share_dossier">Compartir resumen de evidencia</string>
+    <string name="cd_run_all_audits">Ejecutar auditoría completa de 74 comprobaciones</string>
+    <string name="cd_open_orcid">Abrir perfil ORCID del autor</string>
+    <string name="cd_copy_hash">Copiar huella SHA-256</string>
+    <string name="cd_analog_gauge">Medidor analógico de entropía determinista 3x+1 y densidad binaria</string>
+    <string name="cd_graph_canvas">Grafo interactivo de similitud binaria, componentes conectados y vecinos</string>
+    <string name="cd_phase_canvas">Gráfica analítica de trenes de eventos de fase y ocupación por bins</string>
+    <string name="cd_cantor_canvas">Construcción finita de Cantor mostrando intervalos y ruta de prefijo</string>
+    <string name="action_run_suite">Ejecutar pruebas</string>
+    <string name="action_share_report">Exportar informe</string>
+    <string name="action_copy_snapshot">Copiar snapshot seguro</string>
+    <string name="action_validate">Validar</string>
+</resources>

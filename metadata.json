@@ -1,0 +1,6 @@
+{
+  "name": "Kumi AI.mx",
+  "description": "NeuroBIN — Evidencia verificable, laboratorio Multi-Vector, análisis de fase y contrato binario NEUROBIN-TP.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
