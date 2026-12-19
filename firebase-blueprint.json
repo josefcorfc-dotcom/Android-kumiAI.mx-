@@ -1,0 +1,102 @@
+{
+  "entities": {
+    "AuditRecord": {
+      "title": "AuditRecord",
+      "description": "Redacted NeuroBIN / Kumi AI.mx verification audit snapshot saved per authenticated user without raw binary vectors or bit prefixes.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short human-readable label for the saved snapshot (1-120 chars)."
+        },
+        "category": {
+          "type": "string",
+          "description": "Laboratory or audit source module.",
+          "enum": ["EVIDENCE", "MULTIVECTOR", "PHASE", "CONTRACT", "COHERENCE", "GEMINI"]
+        },
+        "summary": {
+          "type": "string",
+          "description": "Safe redacted audit metrics summary without raw vectors (1-600 chars)."
+        },
+        "passedCount": {
+          "type": "integer",
+          "description": "Number of deterministic checks that passed (0-1000)."
+        },
+        "totalCount": {
+          "type": "integer",
+          "description": "Total number of deterministic checks executed (1-1000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp (immutable after creation)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated last update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "category",
+        "summary",
+        "passedCount",
+        "totalCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CoherenceWorkspace": {
+      "title": "CoherenceWorkspace",
+      "description": "Per-user synced checklist state for the 7 required empirical evidence items in Coherence v2.6.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "checkedIndices": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "Indices (0..6) of checked evidence checklist items (max 7)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp (immutable after creation)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated last update timestamp."
+        }
+      },
+      "required": ["userId", "checkedIndices", "createdAt", "updatedAt"]
+    }
+  },
+  "auth": {
+    "providers": ["google.com"]
+  },
+  "firestore": {
+    "/users/{userId}/audit_records/{recordId}": {
+      "schema": {
+        "$ref": "#/entities/AuditRecord"
+      },
+      "description": "User-scoped safe audit snapshots with strict owner-only read/write access."
+    },
+    "/users/{userId}/workspace/{docId}": {
+      "schema": {
+        "$ref": "#/entities/CoherenceWorkspace"
+      },
+      "description": "User-scoped singleton workspace state document (coherence_state) syncing Coherence v2.6 checklist progress."
+    }
+  }
+}

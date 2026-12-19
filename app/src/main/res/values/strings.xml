@@ -23,4 +23,9 @@
     <string name="action_share_report">Exportar informe</string>
     <string name="action_copy_snapshot">Copiar snapshot seguro</string>
     <string name="action_validate">Validar</string>
+    <string name="action_sign_in_google">Iniciar sesión con Google</string>
+    <string name="action_sign_out">Cerrar sesión</string>
+    <string name="cd_sign_out">Cerrar sesión de Google</string>
+    <string name="action_save_cloud_snapshot">Guardar snapshot en la nube</string>
+    <string name="cd_delete_cloud_record">Eliminar registro sincronizado</string>
 </resources>

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Calculate
@@ -51,9 +52,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -65,11 +71,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.FirestoreKumiCloudRepository
 import com.example.domain.CognitiveCoherenceEngine
 import com.example.domain.EvidenceCatalog
 import com.example.domain.MultiVectorEngine
 import com.example.ui.KumiTab
 import com.example.ui.KumiViewModel
+import com.example.ui.auth.signOutGoogle
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CoherenceScreen
 import com.example.ui.screens.ContractScreen
 import com.example.ui.screens.EvidenceScreen
@@ -77,6 +88,9 @@ import com.example.ui.screens.GeminiConsoleScreen
 import com.example.ui.screens.MultiVectorScreen
 import com.example.ui.screens.PhaseScreen
 import com.example.ui.theme.KumiTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -86,17 +100,27 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
-            val viewModel: KumiViewModel = viewModel()
-            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            var isDarkTheme by rememberSaveable { mutableStateOf(true) }
+            var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
-            DisposableEffect(uiState.isDarkTheme) {
+            DisposableEffect(Unit) {
+                val listener = FirebaseAuth.AuthStateListener { auth ->
+                    currentUser = auth.currentUser
+                }
+                Firebase.auth.addAuthStateListener(listener)
+                onDispose {
+                    Firebase.auth.removeAuthStateListener(listener)
+                }
+            }
+
+            DisposableEffect(isDarkTheme) {
                 enableEdgeToEdge(
-                    statusBarStyle = if (uiState.isDarkTheme) {
+                    statusBarStyle = if (isDarkTheme) {
                         SystemBarStyle.dark(Color.Transparent.toArgb())
                     } else {
                         SystemBarStyle.light(Color.Transparent.toArgb(), Color.Transparent.toArgb())
                     },
-                    navigationBarStyle = if (uiState.isDarkTheme) {
+                    navigationBarStyle = if (isDarkTheme) {
                         SystemBarStyle.dark(Color.Transparent.toArgb())
                     } else {
                         SystemBarStyle.light(Color.Transparent.toArgb(), Color.Transparent.toArgb())
@@ -105,8 +129,35 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
 
-            KumiTheme(darkTheme = uiState.isDarkTheme) {
-                KumiAppShell(viewModel = viewModel)
+            KumiTheme(darkTheme = isDarkTheme) {
+                val signedInUser = currentUser
+                if (signedInUser == null) {
+                    AuthScreen()
+                } else {
+                    key(signedInUser.uid) {
+                        val appContext = applicationContext
+                        val factory = remember(signedInUser.uid) {
+                            viewModelFactory {
+                                initializer {
+                                    KumiViewModel(
+                                        cloudRepository = FirestoreKumiCloudRepository(appContext),
+                                        userDisplayName = signedInUser.displayName.orEmpty(),
+                                        userEmail = signedInUser.email.orEmpty()
+                                    )
+                                }
+                            }
+                        }
+                        val viewModel: KumiViewModel = viewModel(
+                            key = signedInUser.uid,
+                            factory = factory
+                        )
+                        KumiAppShell(
+                            viewModel = viewModel,
+                            isDarkTheme = isDarkTheme,
+                            onToggleTheme = { isDarkTheme = !isDarkTheme }
+                        )
+                    }
+                }
             }
         }
     }
@@ -122,12 +173,20 @@ private data class NavDestination(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KumiAppShell(
-    viewModel: KumiViewModel
+    viewModel: KumiViewModel,
+    isDarkTheme: Boolean,
+    onToggleTheme: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(uiState.cloudFeedbackMessage) {
+        val message = uiState.cloudFeedbackMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.clearCloudFeedback()
+    }
 
     val bottomDestinations = remember {
         listOf(
@@ -240,12 +299,24 @@ fun KumiAppShell(
                             )
                         }
                         IconButton(
-                            onClick = viewModel::toggleTheme,
+                            onClick = onToggleTheme,
                             modifier = Modifier.testTag("topbar_theme_toggle")
                         ) {
                             Icon(
-                                imageVector = if (uiState.isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                imageVector = if (isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
                                 contentDescription = stringResource(R.string.cd_toggle_theme),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                scope.launch { signOutGoogle(context) }
+                            },
+                            modifier = Modifier.testTag("topbar_sign_out_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = stringResource(R.string.cd_sign_out),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -343,6 +414,9 @@ fun KumiAppShell(
                                 )
                                 sharePlainText(EvidenceCatalog.TITLE, digest)
                             },
+                            onSaveCloudSnapshot = viewModel::saveAuditSnapshotToCloud,
+                            onDeleteCloudRecord = viewModel::deleteCloudRecord,
+                            onRetryCloudSync = viewModel::startCloudObservers,
                             modifier = contentModifier
                         )
 

@@ -59,6 +59,7 @@ import com.example.domain.EvidenceCatalog
 import com.example.ui.KumiTab
 import com.example.ui.KumiUiState
 import com.example.ui.components.AnalogEntropyGauge
+import com.example.ui.components.CloudSyncCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -71,6 +72,9 @@ fun EvidenceScreen(
     onOpenOrcid: () -> Unit,
     onCopyHash: (String, String) -> Unit,
     onShareDossier: () -> Unit,
+    onSaveCloudSnapshot: () -> Unit,
+    onDeleteCloudRecord: (String) -> Unit,
+    onRetryCloudSync: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -375,6 +379,20 @@ fun EvidenceScreen(
                     }
                 }
             }
+        }
+
+        // 3b. Cloud Firestore Private Sync Card
+        item {
+            CloudSyncCard(
+                userDisplayName = uiState.userDisplayName,
+                userEmail = uiState.userEmail,
+                cloudRecordsState = uiState.cloudRecordsState,
+                isSaving = uiState.isSavingCloudRecord,
+                checkedChecklistCount = uiState.checkedEvidenceIndices.size,
+                onSaveSnapshot = onSaveCloudSnapshot,
+                onDeleteRecord = onDeleteCloudRecord,
+                onRetry = onRetryCloudSync
+            )
         }
 
         // 4. Analog Entropy & Collatz (3x+1) Deterministic Instrument Gauge

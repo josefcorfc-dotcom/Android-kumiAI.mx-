@@ -1,0 +1,97 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Zero-trust default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[A-Za-z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Standalone schema validators (enforced on BOTH create and update)
+    function isValidAuditRecord(data) {
+      return data.keys().hasAll([
+          'userId', 'title', 'category', 'summary',
+          'passedCount', 'totalCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'title', 'category', 'summary',
+          'passedCount', 'totalCount', 'createdAt', 'updatedAt'
+        ])
+        && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
+        && data.title is string && data.title.trim().size() > 0 && data.title.size() <= 120
+        && data.category in ['EVIDENCE', 'MULTIVECTOR', 'PHASE', 'CONTRACT', 'COHERENCE', 'GEMINI']
+        && data.summary is string && data.summary.trim().size() > 0 && data.summary.size() <= 600
+        && data.passedCount is int && data.passedCount >= 0 && data.passedCount <= 1000
+        && data.totalCount is int && data.totalCount >= 1 && data.totalCount <= 1000
+        && data.passedCount <= data.totalCount
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCoherenceWorkspace(data) {
+      return data.keys().hasAll(['userId', 'checkedIndices', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'checkedIndices', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
+        && data.checkedIndices is list && data.checkedIndices.size() <= 7
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // User-scoped redacted audit snapshots
+    match /users/{userId}/audit_records/{recordId} {
+      allow get: if isOwner(userId);
+      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isOwner(userId)
+        && isValidId(recordId)
+        && isValidAuditRecord(incoming())
+        && incoming().userId == request.auth.uid;
+      allow update: if isOwner(userId)
+        && isValidId(recordId)
+        && isValidAuditRecord(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['title', 'category', 'summary', 'passedCount', 'totalCount', 'updatedAt']);
+      allow delete: if isOwner(userId);
+    }
+
+    // User-scoped Coherence v2.6 evidence checklist state
+    match /users/{userId}/workspace/{docId} {
+      allow get: if isOwner(userId) && docId == 'coherence_state';
+      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isOwner(userId)
+        && docId == 'coherence_state'
+        && isValidCoherenceWorkspace(incoming())
+        && incoming().userId == request.auth.uid;
+      allow update: if isOwner(userId)
+        && docId == 'coherence_state'
+        && isValidCoherenceWorkspace(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['checkedIndices', 'updatedAt']);
+      allow delete: if isOwner(userId) && docId == 'coherence_state';
+    }
+  }
+}

@@ -3,6 +3,9 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AuditRecordCategory
+import com.example.data.CloudRecordsUiState
+import com.example.data.KumiCloudSyncRepository
 import com.example.domain.CognitiveCoherenceEngine
 import com.example.domain.CoherenceAuditSnapshot
 import com.example.domain.CoherenceCalculatorInput
@@ -24,12 +27,15 @@ import com.example.domain.PhaseOutcome
 import com.example.domain.PhasePreset
 import com.example.domain.SuiteExecutionSummary
 import com.example.domain.TiePolicy
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -116,7 +122,12 @@ data class KumiUiState(
     val contractSuite: SuiteExecutionSummary? = null,
     val corpusSuite: SuiteExecutionSummary? = null,
     val coherenceSuite: SuiteExecutionSummary? = null,
-    val geminiSuite: SuiteExecutionSummary? = null
+    val geminiSuite: SuiteExecutionSummary? = null,
+    val userDisplayName: String = "",
+    val userEmail: String = "",
+    val cloudRecordsState: CloudRecordsUiState = CloudRecordsUiState.Loading,
+    val isSavingCloudRecord: Boolean = false,
+    val cloudFeedbackMessage: String? = null
 ) {
     val totalPassed: Int
         get() = (multiVectorSuite?.passedCount ?: 0) +
@@ -170,12 +181,171 @@ private fun evaluateContractInput(
     return NeuroBinContractEngine.validateAndEncode(m, n, payload, prefix, ts)
 }
 
-class KumiViewModel : ViewModel() {
-    private val _uiState = MutableStateFlow(KumiUiState())
+class KumiViewModel(
+    private val cloudRepository: KumiCloudSyncRepository? = null,
+    userDisplayName: String = "",
+    userEmail: String = ""
+) : ViewModel() {
+    private val _uiState = MutableStateFlow(
+        KumiUiState(
+            userDisplayName = userDisplayName,
+            userEmail = userEmail,
+            cloudRecordsState = if (cloudRepository != null) {
+                CloudRecordsUiState.Loading
+            } else {
+                CloudRecordsUiState.Success(emptyList())
+            }
+        )
+    )
     val uiState: StateFlow<KumiUiState> = _uiState.asStateFlow()
+
+    private var auditRecordsJob: Job? = null
+    private var checklistJob: Job? = null
 
     init {
         runAllVerificationSuites()
+        startCloudObservers()
+    }
+
+    fun startCloudObservers() {
+        val repo = cloudRepository ?: return
+        auditRecordsJob?.cancel()
+        checklistJob?.cancel()
+
+        _uiState.update { it.copy(cloudRecordsState = CloudRecordsUiState.Loading) }
+
+        auditRecordsJob = viewModelScope.launch {
+            try {
+                repo.observeAuditRecords()
+                    .catch { e ->
+                        val fsEx = e as? FirebaseFirestoreException ?: e.cause as? FirebaseFirestoreException
+                        if (fsEx != null) {
+                            _uiState.update {
+                                it.copy(
+                                    cloudRecordsState = CloudRecordsUiState.Error(
+                                        fsEx.localizedMessage ?: "No se pudieron cargar los registros de Firestore."
+                                    )
+                                )
+                            }
+                        } else if (e is CancellationException) {
+                            throw e
+                        } else {
+                            _uiState.update {
+                                it.copy(
+                                    cloudRecordsState = CloudRecordsUiState.Error(
+                                        e.localizedMessage ?: "Error al sincronizar con Firestore."
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    .collect { records ->
+                        _uiState.update {
+                            it.copy(cloudRecordsState = CloudRecordsUiState.Success(records))
+                        }
+                    }
+            } catch (e: CancellationException) {
+                val fsEx = e.cause as? FirebaseFirestoreException
+                if (fsEx != null) {
+                    _uiState.update {
+                        it.copy(
+                            cloudRecordsState = CloudRecordsUiState.Error(
+                                fsEx.localizedMessage ?: "Permisos o conexión de Firestore interrumpidos."
+                            )
+                        )
+                    }
+                } else {
+                    throw e
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        cloudRecordsState = CloudRecordsUiState.Error(
+                            e.localizedMessage ?: "Error inesperado al observar Firestore."
+                        )
+                    )
+                }
+            }
+        }
+
+        checklistJob = viewModelScope.launch {
+            try {
+                repo.observeCoherenceChecklist()
+                    .catch { e ->
+                        if (e is CancellationException && e.cause !is FirebaseFirestoreException) {
+                            throw e
+                        }
+                        Log.w("KumiViewModel", "Error observando lista v2.6 en Firestore", e)
+                    }
+                    .collect { syncedIndices ->
+                        _uiState.update { it.copy(checkedEvidenceIndices = syncedIndices) }
+                    }
+            } catch (e: CancellationException) {
+                if (e.cause !is FirebaseFirestoreException) throw e
+            } catch (e: Exception) {
+                Log.w("KumiViewModel", "Error inesperado observando lista v2.6", e)
+            }
+        }
+    }
+
+    fun saveAuditSnapshotToCloud() {
+        val repo = cloudRepository ?: return
+        if (_uiState.value.isSavingCloudRecord) return
+
+        val state = _uiState.value
+        val passed = state.totalPassed
+        val total = state.totalChecks.coerceAtLeast(1)
+        val title = "Auditoría integral ($passed/$total PASS) · n=${state.collatzSeed}"
+        val summary = "MV ${state.multiVectorSuite?.passedCount ?: 0}/${state.multiVectorSuite?.totalCount ?: 0} · " +
+            "Fase ${state.phaseSuite?.passedCount ?: 0}/${state.phaseSuite?.totalCount ?: 0} · " +
+            "TP ${(state.contractSuite?.passedCount ?: 0) + (state.corpusSuite?.passedCount ?: 0)}/" +
+            "${(state.contractSuite?.totalCount ?: 0) + (state.corpusSuite?.totalCount ?: 0)} · " +
+            "v2.6 ${state.coherenceSuite?.passedCount ?: 0}/${state.coherenceSuite?.totalCount ?: 0} · " +
+            "Gemini ${state.geminiSuite?.passedCount ?: 0}/${state.geminiSuite?.totalCount ?: 0} · " +
+            "Checklist ${state.checkedEvidenceIndices.size}/7"
+
+        _uiState.update { it.copy(isSavingCloudRecord = true) }
+        viewModelScope.launch {
+            val result = repo.saveAuditRecord(
+                title = title,
+                category = AuditRecordCategory.EVIDENCE,
+                summary = summary,
+                passedCount = passed,
+                totalCount = total
+            )
+            _uiState.update {
+                it.copy(
+                    isSavingCloudRecord = false,
+                    cloudFeedbackMessage = if (result.isSuccess) {
+                        "Snapshot guardado en Firestore sin vectores crudos."
+                    } else {
+                        result.exceptionOrNull()?.localizedMessage
+                            ?: "No se pudo guardar el snapshot en Firestore."
+                    }
+                )
+            }
+        }
+    }
+
+    fun deleteCloudRecord(recordId: String) {
+        val repo = cloudRepository ?: return
+        viewModelScope.launch {
+            val result = repo.deleteAuditRecord(recordId)
+            _uiState.update {
+                it.copy(
+                    cloudFeedbackMessage = if (result.isSuccess) {
+                        "Registro eliminado de Firestore."
+                    } else {
+                        result.exceptionOrNull()?.localizedMessage
+                            ?: "No se pudo eliminar el registro."
+                    }
+                )
+            }
+        }
+    }
+
+    fun clearCloudFeedback() {
+        _uiState.update { it.copy(cloudFeedbackMessage = null) }
     }
 
     fun selectTab(tab: KumiTab) {
@@ -409,13 +579,27 @@ class KumiViewModel : ViewModel() {
     }
 
     fun toggleRequiredEvidenceItem(index: Int) {
+        var nextChecked: Set<Int> = emptySet()
         _uiState.update { state ->
             val updated = if (index in state.checkedEvidenceIndices) {
                 state.checkedEvidenceIndices - index
             } else {
                 state.checkedEvidenceIndices + index
             }
+            nextChecked = updated
             state.copy(checkedEvidenceIndices = updated)
+        }
+        val repo = cloudRepository ?: return
+        viewModelScope.launch {
+            val result = repo.saveCoherenceChecklist(nextChecked)
+            if (result.isFailure) {
+                _uiState.update {
+                    it.copy(
+                        cloudFeedbackMessage = result.exceptionOrNull()?.localizedMessage
+                            ?: "No se pudo sincronizar la lista v2.6 en Firestore."
+                    )
+                }
+            }
         }
     }
 
